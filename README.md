@@ -129,11 +129,11 @@ them to scrollback. Running builds are followed live via `less +F`.
 
 Without a terminal (CI), each build's log is emitted as one contiguous block
 when it finishes, so concurrent builds never interleave. On GitHub/Forgejo/Gitea
-Actions, successful build logs are folded with `::group::` markers (disable with
-`--no-fold`); failed builds are never folded. A heartbeat lists running builds
-every 30 seconds, and a build that produces no output for `--stall-timeout`
-seconds (default 300) has its last lines dumped and is switched to live
-streaming.
+Actions successful build logs are folded with `::group::` markers, and on GitLab
+CI with `section_start`/`section_end` markers (disable either with `--no-fold`);
+failed builds are never folded. A heartbeat lists running builds every 30
+seconds, and a build that produces no output for `--stall-timeout` seconds
+(default 300) has its last lines dumped and is switched to live streaming.
 
 The `--no-nom` flag (named for the days when it disabled nix-output-monitor)
 forces the non-interactive renderer on a terminal.

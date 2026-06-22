@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .build import Build, BuildQueue, JobQueue, OptionalQueue, StopTask
-from .ci_renderer import CIRenderer
+from .ci_renderer import CIRenderer, Folder, GitHubFolder, GitLabFolder
 from .errors import Error
 from .options import EvalMode, Options, ResultFormat, parse_args
 from .processes import (
@@ -28,7 +28,7 @@ from .report import (
 )
 from .results import Result, ResultType, Summary
 from .sources import upload_sources
-from .term import fold_markers, sanitize_line, want_color
+from .term import detect_forge, sanitize_line, want_color
 from .tty_renderer import TTYRenderer
 from .workers import (
     report_progress,
@@ -72,10 +72,17 @@ def start_renderer(stack: AsyncExitStack, opts: Options) -> CIRenderer | TTYRend
         tty_renderer.start()
         stack.push_async_callback(tty_renderer.stop)
         return tty_renderer
+    forge = detect_forge()
+    folder: Folder | None = None
+    if forge == "github":
+        folder = GitHubFolder()
+    elif forge == "gitlab":
+        folder = GitLabFolder()
     ci_renderer = CIRenderer(
         sys.stderr,
         color=want_color(sys.stderr.isatty()),
-        fold=fold_markers() and not opts.no_fold,
+        fold=folder is not None and not opts.no_fold,
+        folder=folder,
         stall_timeout=opts.stall_timeout,
     )
     ci_renderer.start_heartbeat()

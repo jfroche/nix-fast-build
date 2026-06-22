@@ -4,6 +4,7 @@ import pytest
 
 from nix_fast_build.term import (
     MAX_LINE_LEN,
+    detect_forge,
     fold_markers,
     sanitize_line,
     want_color,
@@ -89,15 +90,44 @@ def test_want_color(
     expected: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for var in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "GITHUB_ACTIONS"):
+    for var in (
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR_FORCE",
+        "GITHUB_ACTIONS",
+        "GITLAB_CI",
+    ):
         monkeypatch.delenv(var, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     assert want_color(isatty) is expected
 
 
+def test_want_color_gitlab(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GitLab CI renders ANSI even though stderr is a pipe.
+    for var in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GITLAB_CI", "true")
+    assert want_color(isatty=False) is True
+
+
+def test_detect_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+    assert detect_forge() is None
+    monkeypatch.setenv("GITLAB_CI", "true")
+    assert detect_forge() == "gitlab"
+    # GitHub takes precedence when both are present.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert detect_forge() == "github"
+
+
 def test_fold_markers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITLAB_CI", raising=False)
     assert fold_markers() is False
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert fold_markers() is True
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("GITLAB_CI", "true")
     assert fold_markers() is True

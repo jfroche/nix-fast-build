@@ -107,8 +107,8 @@ def trunc_middle(s: str, n: int) -> str:
 def want_color(isatty: bool) -> bool:
     """Color decision: NO_COLOR > CLICOLOR_FORCE/FORCE_COLOR > isatty.
 
-    Actions CI counts as color-capable: its log viewer renders ANSI,
-    but the job's stderr is a pipe, so isatty alone would disable it.
+    A recognised CI forge counts as color-capable: its log viewer renders
+    ANSI, but the job's stderr is a pipe, so isatty alone would disable it.
     """
     if os.environ.get("NO_COLOR"):
         return False
@@ -117,12 +117,20 @@ def want_color(isatty: bool) -> bool:
     return isatty or fold_markers()
 
 
-def fold_markers() -> bool:
-    """Whether to emit ::group:: fold markers for collapsible log sections.
+def detect_forge() -> str | None:
+    """Identify the CI forge, which selects the fold-marker dialect."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return "github"
+    if os.environ.get("GITLAB_CI") == "true":
+        return "gitlab"
+    return None
 
-    GitHub Actions, Forgejo Actions and Gitea Actions all set
-    GITHUB_ACTIONS=true and are indistinguishable from inside a job.
+
+def fold_markers() -> bool:
+    """Whether the current forge renders collapsible log sections.
+
     GitHub and Forgejo (v7+) render the markers as folds; Gitea prints
-    them as text, which is harmless.
+    them as text, which is harmless. GitLab renders its own
+    section_start/section_end markers as folds.
     """
-    return os.environ.get("GITHUB_ACTIONS") == "true"
+    return detect_forge() is not None

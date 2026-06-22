@@ -2,7 +2,7 @@ import io
 import os
 import threading
 
-from nix_fast_build.ci_renderer import FAILURE_TAIL_LINES, CIRenderer
+from nix_fast_build.ci_renderer import FAILURE_TAIL_LINES, CIRenderer, GitLabFolder
 from nix_fast_build.log_format import (
     BuildLogLine,
     Message,
@@ -73,6 +73,46 @@ def test_success_folded_failure_not() -> None:
     fail_block = text.split("✘  bad failed")[1]
     assert "::group::" not in fail_block
     assert "✘ end of log for bad · nix log " + DRV in text
+
+
+def test_gitlab_success_folded_failure_not() -> None:
+    clock = FakeClock()
+    folder = GitLabFolder(clock=clock)
+    renderer, out, _clock = make_renderer(fold=True, folder=folder)
+    good = renderer.start_build("good", DRV)
+    feed(good, "fine")
+    renderer.finish_build(good, 0)
+    bad = renderer.start_build("bad", DRV)
+    feed(bad, "boom")
+    renderer.finish_build(bad, 1)
+    text = out.getvalue()
+    # GitLab section markers wrap the successful build, with matching names.
+    assert (
+        "\x1b[0Ksection_start:1000:nfb_1[collapsed=true]\r\x1b[0K✔  good (0s)\n"
+        "good> fine\n"
+        "\x1b[0Ksection_end:1000:nfb_1\r\x1b[0K\n"
+    ) in text
+    # Failure block carries no section markers.
+    fail_block = text.split("✘  bad failed")[1]
+    assert "section_start" not in fail_block
+    assert "::group::" not in text
+
+
+def test_gitlab_long_failure_folds_head() -> None:
+    folder = GitLabFolder(clock=FakeClock())
+    r, out, _clock = make_renderer(fold=True, folder=folder)
+    b = r.start_build("big", DRV)
+    feed(b, *(f"line{i}" for i in range(FAILURE_TAIL_LINES + 50)))
+    r.finish_build(b, 1)
+    text = out.getvalue()
+    head, _, tail = text.partition("section_end")
+    assert (
+        "section_start:1000:nfb_1[collapsed=true]\r\x1b[0Kearlier output (50 lines)"
+        in head
+    )
+    # The error tail stays outside the folded section.
+    assert "big> line249" in tail
+    assert "section_start" not in tail
 
 
 def test_failure_buffer_cap_noted() -> None:

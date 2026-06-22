@@ -2,11 +2,12 @@
 
 Replaces `nix-build -L` output. Each build's log is buffered and
 emitted as one contiguous block when the build finishes, so logs of
-concurrent builds never interleave. On Actions-style CI, successful
-builds are folded with ::group:: markers; failed builds are never
-folded. A periodic heartbeat names the running builds so the CI log
-shows liveness, and builds that produce no output for stall_timeout
-seconds are escalated to live streaming.
+concurrent builds never interleave. On a CI forge that supports folds,
+successful builds are collapsed (GitHub Actions ::group:: markers or
+GitLab CI section_start/section_end markers, per the active forge);
+failed builds are never folded. A periodic heartbeat names the running
+builds so the CI log shows liveness, and builds that produce no output
+for stall_timeout seconds are escalated to live streaming.
 """
 
 import asyncio
@@ -31,6 +32,56 @@ RESET = "\x1b[0m"
 STALL_TAIL_LINES = 5
 
 
+class Folder:
+    """Emits collapsible-section markers in a CI log viewer's dialect."""
+
+    def group_start(self, title: str) -> str:
+        raise NotImplementedError
+
+    def group_end(self) -> str:
+        raise NotImplementedError
+
+
+class GitHubFolder(Folder):
+    """GitHub Actions / Gitea / Forgejo ::group:: workflow commands.
+
+    Groups are always collapsed by default.
+    """
+
+    def group_start(self, title: str) -> str:
+        return f"::group::{title}"
+
+    def group_end(self) -> str:
+        return "::endgroup::"
+
+
+class GitLabFolder(Folder):
+    """GitLab CI collapsible sections.
+
+    Each section needs a job-unique name and a timestamp, and the matching
+    section_end must repeat the name, so open names are tracked on a stack.
+    The \\x1b[0K (erase-to-end-of-line) and \\r framing is part of the
+    GitLab syntax and is emitted regardless of color.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+        self._counter = 0
+        self._stack: list[str] = []
+
+    def group_start(self, title: str) -> str:
+        self._counter += 1
+        name = f"nfb_{self._counter}"
+        self._stack.append(name)
+        ts = int(self.clock())
+        return f"\x1b[0Ksection_start:{ts}:{name}[collapsed=true]\r\x1b[0K{title}"
+
+    def group_end(self) -> str:
+        name = self._stack.pop() if self._stack else f"nfb_{self._counter}"
+        ts = int(self.clock())
+        return f"\x1b[0Ksection_end:{ts}:{name}\r\x1b[0K"
+
+
 class CIRenderer:
     def __init__(
         self,
@@ -38,6 +89,7 @@ class CIRenderer:
         *,
         color: bool,
         fold: bool,
+        folder: Folder | None = None,
         heartbeat_interval: float = 30.0,
         stall_timeout: float = 300.0,
         buffer_lines: int = 10_000,
@@ -46,6 +98,7 @@ class CIRenderer:
         self.out = out
         self.color = color
         self.fold = fold
+        self.folder = folder if folder is not None else GitHubFolder()
         self.heartbeat_interval = heartbeat_interval
         self.stall_timeout = stall_timeout
         self.buffer_lines = buffer_lines
@@ -106,7 +159,11 @@ class CIRenderer:
     def _emit_success(self, build: BuildOutput, duration: str) -> None:
         verdict = self._verdict_line(build, 0, duration)
         if self.fold:
-            self._print(f"::group::{verdict}", *self._prefixed(build), "::endgroup::")
+            self._print(
+                self.folder.group_start(verdict),
+                *self._prefixed(build),
+                self.folder.group_end(),
+            )
         else:
             self._print(verdict, *self._prefixed(build))
 
@@ -121,9 +178,9 @@ class CIRenderer:
         if self.fold and len(lines) > FAILURE_TAIL_LINES:
             head = lines[:-FAILURE_TAIL_LINES]
             body = [
-                f"::group::earlier output ({len(head)} lines)",
+                self.folder.group_start(f"earlier output ({len(head)} lines)"),
                 *head,
-                "::endgroup::",
+                self.folder.group_end(),
                 *lines[-FAILURE_TAIL_LINES:],
             ]
         self._print(
